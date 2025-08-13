@@ -1,4 +1,27 @@
-// Function to create the Main Composition and handle video placement
+// Function to import After Effects project
+function importAEProject(filePath) {
+    var projectFile = new File(filePath);
+    if (projectFile.exists) {
+        app.open(projectFile);
+        return app.project;
+    } else {
+        alert("The selected After Effects project does not exist.");
+        return null;
+    }
+}
+
+// Function to find compositions in the project
+function findCompByName(compName) {
+    for (var i = 1; i <= app.project.numItems; i++) {
+        if (app.project.item(i) instanceof CompItem && app.project.item(i).name === compName) {
+            return app.project.item(i);
+        }
+    }
+    return null;
+}
+
+
+// Function to create the main composition and handle video placement
 function createMainComp(hookVideo, bodyVideo, logo01, logo02, logo03, effectsComp) {
     var hook = app.project.importFile(new ImportOptions(File(hookVideo)));
     var body = app.project.importFile(new ImportOptions(File(bodyVideo)));
@@ -12,14 +35,45 @@ function createMainComp(hookVideo, bodyVideo, logo01, logo02, logo03, effectsCom
     bodyComp.layers.add(body);
 
     // Create Main Composition
-    var mainCompLength = body.duration + 7; // Add buffer time
+    var mainCompLength = hook.duration + body.duration + 7; // Add buffer time
     var mainComp = app.project.items.addComp('Main Composition', hook.width, hook.height, 1, mainCompLength, hook.frameRate);
 
-    // Freeze Frame on Body (last 1 second)
-    var freezeFrameLayer = bodyComp.layers.add(body);
-    var freezeFrameEnd = bodyComp.duration - 1;
-    freezeFrameLayer.inPoint = freezeFrameEnd;
-    freezeFrameLayer.outPoint = freezeFrameEnd + 6; // Stretch freeze frame to 6 seconds
+    // Add Compoistions to the Main Composition
+    var hookCompLayer = mainComp.layers.add(hookComp);
+    var bodyCompLayer = mainComp.layers.add(bodyComp);
+    bodyCompLayer.inPoint = hookComp.duration;
+
+    var freezeFrameLayer = mainComp.layers.add(bodyComp);
+
+    // Ensure freezeFrameLayer is an AVLayer before proceeding
+    if (freezeFrameLayer instanceof AVLayer) {
+        // 1. Get the last 15 frames
+        var fifteenFramesAgo = freezeFrameLayer.outPoint - (15 * freezeFrameLayer.frameDuration);
+        freezeFrameLayer.inPoint = fifteenFramesAgo;
+
+        // 2. Enable time remapping on the first frame (which is now the start of the 15 frames)
+        if (!freezeFrameLayer.timeRemapEnabled) {
+            freezeFrameLayer.timeRemapEnabled = true;
+        }
+
+        var timeRemapProperty = freezeFrameLayer.timeRemap;
+
+        // Ensure there's at least one keyframe for time remapping
+        if (timeRemapProperty.numKeys < 1) {
+            timeRemapProperty.setValueAtTime(freezeFrameLayer.inPoint, freezeFrameLayer.inPoint);
+        }
+        
+        // 3. Stretch it to 6 seconds
+        freezeFrameLayer.outPoint = freezeFrameLayer.inPoint + 6;
+
+        // Optional: Adjust the last keyframe of time remapping to match the new duration
+        if (timeRemapProperty.numKeys > 0) {
+            var lastTimeRemapKeyIndex = timeRemapProperty.numKeys;
+            timeRemapProperty.setValueAtKey(lastTimeRemapKeyIndex, freezeFrameLayer.outPoint - freezeFrameLayer.inPoint);
+        }
+    } else {
+        alert("The 'freezeFrameLayer' is not an AVLayer and cannot be time remapped.");
+    }
     
     // Add logo_01 and Stretch to freeze frame
     var logo01Layer = mainComp.layers.add(logo01);
@@ -75,43 +129,28 @@ function createUI() {
         }
     };
 
-    // Logos and Effects Comp Fields
-    win.logoGroup = win.add('group', undefined, 'Logos and Effects');
-    win.logoGroup.orientation = 'column';
-
-    win.logoGroup.add('statictext', undefined, 'Logo 01 Composition:');
-    win.logoGroup.logo01Path = win.logoGroup.add('edittext', [0, 0, 300, 20], '');
-    win.logoGroup.add('button', undefined, 'Browse').onClick = function() {
-        var logo01File = File.openDialog('Select Logo 01 Composition');
-        if (logo01File) {
-            win.logoGroup.logo01Path.text = logo01File.fsName;
+    // Import Project Checkbox
+    win.importReqCheckbox = win.add('checkbox', undefined, 'Import After Effects Project');
+    win.importReqCheckbox.value = true;
+    win.importReqCheckbox.onClick = function() {
+        if (win.importReqCheckbox.value) {
+            win.projectFileInput.enabled = false;
+            win.projectFileInput.text = '';
+        } else {
+            win.projectFileInput.enabled = true;
         }
     };
 
-    win.logoGroup.add('statictext', undefined, 'Logo 02 Composition:');
-    win.logoGroup.logo02Path = win.logoGroup.add('edittext', [0, 0, 300, 20], '');
-    win.logoGroup.add('button', undefined, 'Browse').onClick = function() {
-        var logo02File = File.openDialog('Select Logo 02 Composition');
-        if (logo02File) {
-            win.logoGroup.logo02Path.text = logo02File.fsName;
-        }
-    };
-
-    win.logoGroup.add('statictext', undefined, 'Logo 03 Composition:');
-    win.logoGroup.logo03Path = win.logoGroup.add('edittext', [0, 0, 300, 20], '');
-    win.logoGroup.add('button', undefined, 'Browse').onClick = function() {
-        var logo03File = File.openDialog('Select Logo 03 Composition');
-        if (logo03File) {
-            win.logoGroup.logo03Path.text = logo03File.fsName;
-        }
-    };
-
-    win.logoGroup.add('statictext', undefined, 'Effects Composition:');
-    win.logoGroup.effectsCompPath = win.logoGroup.add('edittext', [0, 0, 300, 20], '');
-    win.logoGroup.add('button', undefined, 'Browse').onClick = function() {
-        var effectsCompFile = File.openDialog('Select Effects Composition');
-        if (effectsCompFile) {
-            win.logoGroup.effectsCompPath.text = effectsCompFile.fsName;
+    // Project File Path
+    win.projectFileGroup = win.add('group', undefined, 'Project File');
+    win.projectFileGroup.orientation = 'row';
+    win.projectFileGroup.add('statictext', undefined, 'Project Template:');
+    win.projectFileInput = win.projectFileGroup.add('edittext', [0, 0, 300, 20], '');
+    win.projectFileInput.enabled = false;
+    win.projectFileGroup.add('button', undefined, 'Browse').onClick = function() {
+        var projectFile = File.openDialog('Select After Effects Project');
+        if (projectFile) {
+            win.projectFileInput.text = projectFile.fsName;
         }
     };
 
@@ -120,15 +159,51 @@ function createUI() {
     win.runButton.onClick = function() {
         var hookVideo = win.hookVideoGroup.hookVideoPath.text;
         var bodyVideo = win.hookVideoGroup.bodyVideoPath.text;
-        var logo01 = File(win.logoGroup.logo01Path.text);
-        var logo02 = File(win.logoGroup.logo02Path.text);
-        var logo03 = File(win.logoGroup.logo03Path.text);
-        var effectsComp = File(win.logoGroup.effectsCompPath.text);
+        var projectFilePath = win.projectFileInput.text;
+        
+        var logo01Comp = null;
+        var logo02Comp = null;
+        var logo03Comp = null;
+        var effectsComp = null;
 
-        if (hookVideo && bodyVideo && logo01 && logo02 && logo03 && effectsComp) {
-            createMainComp(hookVideo, bodyVideo, logo01, logo02, logo03, effectsComp);
+        if (win.importReqCheckbox.value) {
+            if (projectFilePath) {
+                var project = importAEProject(projectFilePath);
+                if (project) {
+                    logo01Comp = findCompByName("Logo_01");
+                    logo02Comp = findCompByName("Logo_02");
+                    logo03Comp = findCompByName("Logo_03");
+                    effectsComp = findCompByName("EffectsComp");
+                }
+            }
         } else {
-            alert('Please fill out all fields before proceeding.');
+            var projectName = win.projectFileInput.text;
+            if (projectName) {
+                var project = app.project;  // Assuming the current project is already open
+                logo01Comp = findCompByName("Logo_01");
+                logo02Comp = findCompByName("Logo_02");
+                logo03Comp = findCompByName("Logo_03");
+                effectsComp = findCompByName("EffectsComp");
+            }
+        }
+
+        var missing = [];
+
+        if (!hookVideo)   missing.push("Hook Video path");
+        if (!bodyVideo)   missing.push("Body Video path");
+        if (!logo01Comp)  missing.push("Logo 01 composition");
+        if (!logo02Comp)  missing.push("Logo 02 composition");
+        if (!logo03Comp)  missing.push("Logo 03 composition");
+        if (!effectsComp) missing.push("Effects composition");
+
+        if (missing.length > 0) {
+            // Show all missing items in an alert
+            alert("Missing the following:\n" + missing.join("\n"));
+            
+            // Also write to console for persistent debugging
+            $.writeln("DEBUG - Missing items: " + missing.join(", "));
+        } else {
+            createMainComp(hookVideo, bodyVideo, logo01Comp, logo02Comp, logo03Comp, effectsComp);
         }
     };
 
